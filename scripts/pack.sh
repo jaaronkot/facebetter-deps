@@ -63,6 +63,25 @@ else
   copy_one "${src}/mnn" 'libMNN.a'
 fi
 
+# NDK adds -g even for Release, and static archives keep those sections.
+# MNN issue 521: an Android libMNN.a stays ~150MB until debug info is removed.
+if [[ "${id}" == android-* ]]; then
+  ndk="${ANDROID_NDK:-${HOME}/Library/Android/sdk/ndk/27.3.13750724}"
+  strip=""
+  for strip in "${ndk}/toolchains/llvm/prebuilt/"*/bin/llvm-strip; do
+    [[ -x "${strip}" ]] && break
+    strip=""
+  done
+  if [[ -z "${strip}" ]]; then
+    echo "llvm-strip not found under ${ndk}" >&2
+    exit 1
+  fi
+  lib=""
+  for lib in "${stage}/lib/"*.a; do
+    "${strip}" --strip-debug "${lib}"
+  done
+fi
+
 mkdir -p "${stage}/include/openssl"
 cp -R "${ROOT}/libs/openssl/include/openssl/." "${stage}/include/openssl/"
 conf="$(find "${src}/openssl" -path '*/include/openssl/opensslconf.h' | head -n 1)"
