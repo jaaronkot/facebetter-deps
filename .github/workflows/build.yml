@@ -1,0 +1,104 @@
+# Manually build Linux and Windows static libraries.
+# mode=compile uploads the archives as workflow artifacts.
+# mode=release also publishes them on a GitHub Release tag.
+name: Build deps
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 只编译，或编译后发布 Release
+        type: choice
+        options:
+          - compile
+          - release
+        default: compile
+      version:
+        description: 发布标签，例如 v1.0.0。只编译时留空
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.id }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-x86_64
+            os: ubuntu-22.04
+          - id: windows-x64
+            os: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build
+
+      - name: Setup MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja
+        if: runner.os == 'Windows'
+        run: choco install ninja -y
+
+      - name: Build
+        shell: bash
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+        run: |
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          fi
+          ./scripts/build.sh "${{ matrix.id }}"
+          ./scripts/pack.sh "${{ matrix.id }}"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}
+          path: dist/${{ matrix.id }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: inputs.mode == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release mode needs a version like v1.0.0, got: ${VERSION}" >&2
+            exit 1
+          fi
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          gh release create "${VERSION}" dist/*.tar.gz \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${VERSION}" \
+            --notes "Linux x86_64 and Windows x64 static libraries. Built from ${GITHUB_SHA}."

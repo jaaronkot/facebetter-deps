@@ -2,6 +2,7 @@
 # Build one facebetter-deps platform.
 #
 #   ./scripts/build.sh macos-arm64
+#   ./scripts/build.sh linux-x86_64 windows-x64
 #   ./scripts/build.sh ios-arm64 android-arm64-v8a
 #
 # Matches the engine: C++17, static libs, -fPIC, Release.
@@ -24,6 +25,7 @@ if [[ $# -lt 1 ]]; then
   echo "  macos-arm64 macos-x86_64" >&2
   echo "  ios-arm64 ios-simulator-arm64 ios-simulator-x86_64" >&2
   echo "  android-arm64-v8a android-armeabi-v7a" >&2
+  echo "  linux-x86_64 windows-x64" >&2
   exit 2
 fi
 
@@ -55,6 +57,11 @@ toolchain_args() {
         -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
         -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
       ;;
+    linux-x86_64)
+      ;;
+    windows-x64)
+      printf '%s\0' -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+      ;;
     *)
       echo "Unknown platform: ${id}" >&2
       exit 2
@@ -68,6 +75,15 @@ build_platform() {
   while IFS= read -r -d '' arg; do
     tc+=("${arg}")
   done < <(toolchain_args "${id}")
+
+  case "${id}" in
+    macos-*|ios-*)
+      if [[ ! -f "${IOS_TC}" ]]; then
+        echo "iOS toolchain not found: ${IOS_TC}" >&2
+        exit 1
+      fi
+      ;;
+  esac
 
   local b="${ROOT}/build/${id}"
   local only="${FB_DEPS_ONLY:-}"
@@ -136,7 +152,12 @@ build_platform() {
 
   want() { [[ -z "${only}" || "${only}" == "$1" ]]; }
 
-  want openssl && cmake_lib openssl -DWITH_APPS=OFF
+  local -a openssl_opts=(-DWITH_APPS=OFF)
+  if [[ "${id}" == windows-* ]]; then
+    # The vendored OpenSSL CMake turns /MD into /MT unless this is set.
+    openssl_opts+=(-DMSVC_DYNAMIC_RUNTIME=ON)
+  fi
+  want openssl && cmake_lib openssl "${openssl_opts[@]}"
   want libyuv && cmake_lib libyuv -DUNIT_TEST=OFF
   want spdlog && cmake_lib spdlog \
     -DBUILD_SHARED_LIBS=OFF \
@@ -148,11 +169,6 @@ build_platform() {
     -DSPDLOG_NO_EXCEPTIONS=ON
   want mnn && cmake_lib mnn "${mnn_opts[@]}"
 }
-
-if [[ ! -f "${IOS_TC}" ]]; then
-  echo "iOS toolchain not found: ${IOS_TC}" >&2
-  exit 1
-fi
 
 for id in "$@"; do
   build_platform "${id}"
