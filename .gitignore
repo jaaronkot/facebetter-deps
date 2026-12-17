@@ -1,0 +1,11 @@
+.DS_Store
+build/
+dist/
+
+# cmake --system-information / try_compile 落在仓库根上的临时目录
+__cmake_systeminformation/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.o
+*.obj

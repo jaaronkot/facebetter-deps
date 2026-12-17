@@ -1,0 +1,159 @@
+#!/bin/bash
+# Build one facebetter-deps platform.
+#
+#   ./scripts/build.sh macos-arm64
+#   ./scripts/build.sh ios-arm64 android-arm64-v8a
+#
+# Matches the engine: C++17, static libs, -fPIC, Release.
+# macOS uses fb's ios.toolchain.cmake (MAC_ARM64 min 11.0, MAC min 11.0).
+# iOS uses the same toolchain and its default deployment target (13.0).
+# Android uses NDK 27.3.13750724, android-24, c++_static.
+# MNN runs on CPU only (MNN_FORWARD_CPU). OpenCV stays on for ImageProcess.
+# ARM82 and AVX2 stay on for Precision_Low. GPU backends and SME2 are off.
+# Android passes MNN_BUILD_FOR_ANDROID_COMMAND so the OpenCV object library configures.
+# FB_DEPS_ONLY=mnn rebuilds one library and keeps the others.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+NDK="${ANDROID_NDK:-${HOME}/Library/Android/sdk/ndk/27.3.13750724}"
+IOS_TC="${FB_IOS_TOOLCHAIN:-${ROOT}/../fb/cmake/ios.toolchain.cmake}"
+
+if [[ $# -lt 1 ]]; then
+  echo "Usage: $0 <platform> [platform...]" >&2
+  echo "  macos-arm64 macos-x86_64" >&2
+  echo "  ios-arm64 ios-simulator-arm64 ios-simulator-x86_64" >&2
+  echo "  android-arm64-v8a android-armeabi-v7a" >&2
+  exit 2
+fi
+
+toolchain_args() {
+  local id="$1"
+  case "${id}" in
+    macos-arm64)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${IOS_TC}" -DPLATFORM=MAC_ARM64
+      ;;
+    macos-x86_64)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${IOS_TC}" -DPLATFORM=MAC
+      ;;
+    ios-arm64)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${IOS_TC}" -DPLATFORM=OS64 -DARCHS=arm64
+      ;;
+    ios-simulator-arm64)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${IOS_TC}" -DPLATFORM=SIMULATORARM64 -DARCHS=arm64
+      ;;
+    ios-simulator-x86_64)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${IOS_TC}" -DPLATFORM=SIMULATOR64 -DARCHS=x86_64
+      ;;
+    android-arm64-v8a)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${NDK}/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
+        -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
+      ;;
+    android-armeabi-v7a)
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${NDK}/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
+        -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
+      ;;
+    *)
+      echo "Unknown platform: ${id}" >&2
+      exit 2
+      ;;
+  esac
+}
+
+build_platform() {
+  local id="$1"
+  local -a tc=()
+  while IFS= read -r -d '' arg; do
+    tc+=("${arg}")
+  done < <(toolchain_args "${id}")
+
+  local b="${ROOT}/build/${id}"
+  local only="${FB_DEPS_ONLY:-}"
+  if [[ -n "${only}" ]]; then
+    rm -rf "${b}/${only}"
+  else
+    rm -rf "${b}"
+  fi
+  mkdir -p "${b}"
+
+  local android=0
+  case "${id}" in
+    android-*) android=1 ;;
+  esac
+
+  # Inference is MNN_FORWARD_CPU. ImageProcess needs OpenCV.
+  # ARM82 / AVX2 are the CPU fp16 and x86 paths used by Precision_Low.
+  local -a mnn_opts=(
+    -DMNN_BUILD_SHARED_LIBS=OFF
+    -DMNN_SEP_BUILD=OFF
+    -DMNN_BUILD_TOOLS=OFF
+    -DMNN_BUILD_DEMO=OFF
+    -DMNN_BUILD_TEST=OFF
+    -DMNN_BUILD_BENCHMARK=OFF
+    -DMNN_BUILD_CONVERTER=OFF
+    -DMNN_BUILD_OPENCV=ON
+    -DMNN_BUILD_LLM=OFF
+    -DMNN_BUILD_AUDIO=OFF
+    -DMNN_ARM82=ON
+    -DMNN_AVX2=ON
+    -DMNN_AVX512=OFF
+    -DMNN_SME2=OFF
+    -DMNN_KLEIDIAI=OFF
+    -DMNN_METAL=OFF
+    -DMNN_COREML=OFF
+    -DMNN_OPENCL=OFF
+    -DMNN_OPENGL=OFF
+    -DMNN_VULKAN=OFF
+    -DMNN_CUDA=OFF
+    -DMNN_MUSA=OFF
+    -DMNN_TENSORRT=OFF
+    -DMNN_NNAPI=OFF
+    -DMNN_NPU=OFF
+    -DMNN_QNN=OFF
+    -DMNN_HEXAGON=OFF
+    -DMNN_RKNN=OFF
+    -DMNN_NEUROPILOT=OFF
+    -DMNN_OPENMP=OFF
+  )
+  if [[ "${android}" -eq 1 ]]; then
+    mnn_opts+=(-DMNN_BUILD_FOR_ANDROID_COMMAND=ON)
+  fi
+
+  cmake_lib() {
+    local name="$1"
+    shift
+    echo "===== ${id} ${name} ====="
+    cmake -S "${ROOT}/libs/${name}" -B "${b}/${name}" -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+      -DCMAKE_CXX_STANDARD=17 \
+      "${tc[@]}" \
+      "$@"
+    cmake --build "${b}/${name}" -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+  }
+
+  want() { [[ -z "${only}" || "${only}" == "$1" ]]; }
+
+  want openssl && cmake_lib openssl -DWITH_APPS=OFF
+  want libyuv && cmake_lib libyuv -DUNIT_TEST=OFF
+  want spdlog && cmake_lib spdlog \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DSPDLOG_BUILD_PIC=ON \
+    -DSPDLOG_BUILD_TESTS=OFF \
+    -DSPDLOG_BUILD_EXAMPLE=OFF \
+    -DSPDLOG_FMT_EXTERNAL=OFF \
+    -DSPDLOG_INSTALL=OFF \
+    -DSPDLOG_NO_EXCEPTIONS=ON
+  want mnn && cmake_lib mnn "${mnn_opts[@]}"
+}
+
+if [[ ! -f "${IOS_TC}" ]]; then
+  echo "iOS toolchain not found: ${IOS_TC}" >&2
+  exit 1
+fi
+
+for id in "$@"; do
+  build_platform "${id}"
+done

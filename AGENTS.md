@@ -1,0 +1,30 @@
+# facebetter-deps
+
+Facebetter 引擎的三方依赖仓。公开仓库。只有上游源码和这个仓自己的构建脚本，没有 Facebetter 的密钥或资源包。
+
+## 目录
+
+```text
+libs/<name>/          # 上游快照，目录名不带版本
+VERSIONS              # 每个库的版本
+cmake/platforms.cmake # 平台 id
+cmake/prebuilt.cmake  # 谁打进 Release 包
+build/<平台>/         # 编译缓存，不入库
+dist/                 # 本地打出来的包，不入库
+```
+
+版本以 `VERSIONS` 为准。升级时换 `libs/<name>/` 的内容，并改这一行。
+
+## 约定
+
+- 编译产物放 GitHub Release。git 里不放 `.a`、`.lib`、`.so`、`.dylib`、`.dll`、framework 二进制。
+- 一个平台一个 Release 包。包内是 `include/`、`lib/`、`lib/cmake/facebetter-deps.cmake`。
+- 拷贝上游时丢掉 test、docs、examples、fuzz。留源码、头文件、上游 CMakeLists 和 LICENSE。
+- 我们改的构建选项写在 `cmake/`，不要散落进上游目录。OpenSSL 这套 CMake 移植本身就是构建入口，整棵留在 `libs/openssl`。
+- 预编译进包的是 mnn、openssl、libyuv、spdlog。glm、nlohmann_json、cpp-httplib、stb、ghc 只带头文件。googletest、glfw、glad、imgui、libzip 不进运行时包。
+
+## 构建
+
+平台 id：`macos-arm64`、`macos-x86_64`、`ios-arm64`、`ios-simulator-arm64`、`ios-simulator-x86_64`、`android-arm64-v8a`、`android-armeabi-v7a`、`linux-x86_64`、`windows-x64`、`windows-x86`、`wasm`。
+
+编译缓存放 `build/<平台>/`。不要把缓存放在 `build/` 根上。
