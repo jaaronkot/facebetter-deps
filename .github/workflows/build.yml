@@ -147,6 +147,13 @@ jobs:
         if: matrix.kind == 'windows'
         run: choco install ninja -y
 
+      - name: Setup Java 17
+        if: matrix.kind == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install Android NDK
         if: matrix.kind == 'android'
         uses: android-actions/setup-android@v3

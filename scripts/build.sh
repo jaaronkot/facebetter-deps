@@ -79,9 +79,9 @@ toolchain_args() {
         exit 1
       fi
       # SSE kernels lower to WASM SIMD. The host page is not built with pthreads.
-      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${em_tc}" \
-        "-DCMAKE_C_FLAGS=-msimd128 -msse4.1" \
-        "-DCMAKE_CXX_FLAGS=-msimd128 -msse4.1"
+      # SIMD flags are applied only when building MNN. spdlog's fmt calls
+      # malloc from an SSE path and does not compile under -msse4.1 here.
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${em_tc}"
       ;;
     *)
       echo "Unknown platform: ${id}" >&2
@@ -169,12 +169,20 @@ build_platform() {
   cmake_lib() {
     local name="$1"
     shift
+    local -a simd=()
+    if [[ "${id}" == wasm && "${name}" == mnn ]]; then
+      simd+=(
+        "-DCMAKE_C_FLAGS=-msimd128 -msse4.1"
+        "-DCMAKE_CXX_FLAGS=-msimd128 -msse4.1"
+      )
+    fi
     echo "===== ${id} ${name} ====="
     cmake -S "${ROOT}/libs/${name}" -B "${b}/${name}" -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
       -DCMAKE_CXX_STANDARD=17 \
       "${tc[@]}" \
+      "${simd[@]}" \
       "$@"
     cmake --build "${b}/${name}" -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
   }
