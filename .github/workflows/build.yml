@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 只编译，或编译后发布 Release
+        description: Compile only, or compile and publish a Release
         type: choice
         options:
           - compile
           - release
         default: compile
       version:
-        description: 发布标签，例如 v1.0.0。只编译时留空
+        description: Release tag, for example v1.0.0. Leave empty when compiling only
         required: false
         type: string
         default: ""
@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       ios:
-        description: iOS（真机 + 模拟器 arm64/x86_64）
+        description: iOS (device + arm64/x86_64 simulator)
         type: boolean
         default: true
       android:

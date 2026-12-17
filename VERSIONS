@@ -1,5 +1,5 @@
-# 目录名不带版本。升级时改这一行，并换 libs/<name>/ 的内容。
-# 预编译包的 Release 版本另计，不写在这里。
+# Directory names have no version. On upgrade, change the line and replace libs/<name>/.
+# The prebuilt package version is the git tag, not this file.
 
 openssl        1.1.1w
 libyuv         1908
