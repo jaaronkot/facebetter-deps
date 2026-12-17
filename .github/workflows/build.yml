@@ -178,6 +178,16 @@ jobs:
           ./scripts/pack.sh wasm
           ./scripts/assemble.sh wasm
 
+      - name: Install MinGW assembler
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          # MNN windows-x64 assembles *.S with mingw-w64 as.exe. Without it the
+          # GEMM kernels stay on the slower C++ path.
+          choco install mingw -y --no-progress
+
       - name: Setup MSVC x64
         if: matrix.kind == 'windows'
         uses: ilammy/msvc-dev-cmd@v1

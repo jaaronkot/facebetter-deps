@@ -11,6 +11,8 @@
 # Android uses NDK 27.3.13750724, android-24, c++_static.
 # MNN runs on CPU only (MNN_FORWARD_CPU). OpenCV stays on for ImageProcess.
 # ARM82 and AVX2 stay on for Precision_Low. GPU backends and SME2 are off.
+# windows-x64 MNN also needs mingw-w64 as.exe. MSVC drops the .S GEMM kernels
+# unless MNN_ASSEMBLER points at that assembler, and the C++ fallback is slower.
 # Android passes MNN_BUILD_FOR_ANDROID_COMMAND so the OpenCV object library configures.
 # FB_DEPS_ONLY=mnn rebuilds one library and keeps the others.
 set -euo pipefail
@@ -242,8 +244,71 @@ build_platform() {
       -DSPDLOG_NO_EXCEPTIONS=ON
   fi
   if want mnn; then
+    if [[ "${id}" == windows-x64 ]]; then
+      use_mingw_assembler
+    fi
     cmake_lib mnn "${mnn_opts[@]}"
   fi
+}
+
+# MNN's MSVC build ignores *.S unless MNN_ASSEMBLER is GNU as for
+# x86_64-w64-mingw32. Git's msys as emits objects link.exe cannot use.
+use_mingw_assembler() {
+  assembler_target() {
+    "$1" --version 2>&1 | tr '`' "'" \
+      | sed -n "s/.*target of '\\([^']*\\)'.*/\\1/p" | head -n 1
+  }
+
+  local candidate target found=""
+  if [[ -n "${MNN_ASSEMBLER:-}" ]]; then
+    if [[ ! -f "${MNN_ASSEMBLER}" ]]; then
+      echo "MNN_ASSEMBLER does not exist: ${MNN_ASSEMBLER}" >&2
+      exit 1
+    fi
+    found="${MNN_ASSEMBLER}"
+  else
+    local -a candidates=()
+    local roots=(
+      "/c/tools/mingw64/bin"
+      "/c/mingw64/bin"
+      "/c/msys64/mingw64/bin"
+      "/c/tools/msys64/mingw64/bin"
+      "/c/ProgramData/chocolatey/lib/mingw"
+      "/c/ProgramData/mingw64/bin"
+      "/c/Program Files/mingw-w64"
+    )
+    local root
+    for root in "${roots[@]}"; do
+      [[ -d "${root}" ]] || continue
+      while IFS= read -r candidate; do
+        candidates+=("${candidate}")
+      done < <(find "${root}" -name as.exe -type f 2>/dev/null || true)
+    done
+    for candidate in "${candidates[@]+"${candidates[@]}"}"; do
+      target="$(assembler_target "${candidate}")"
+      if [[ "${target}" == *mingw* ]]; then
+        found="${candidate}"
+        break
+      fi
+    done
+    if [[ -z "${found}" ]]; then
+      echo "windows-x64 MNN needs mingw-w64 as.exe so the .S GEMM kernels are built." >&2
+      echo "Install MinGW-w64 and re-run, or set MNN_ASSEMBLER to its as.exe." >&2
+      echo "Do not point it at Git for Windows usr/bin/as.exe." >&2
+      exit 1
+    fi
+  fi
+
+  if command -v cygpath >/dev/null 2>&1; then
+    found="$(cygpath -m "${found}")"
+  fi
+  target="$(assembler_target "${found}")"
+  if [[ "${target}" != *mingw* ]]; then
+    echo "MNN_ASSEMBLER target is '${target:-unknown}'. Need x86_64-w64-mingw32 as.exe: ${found}" >&2
+    exit 1
+  fi
+  export MNN_ASSEMBLER="${found}"
+  echo "MNN_ASSEMBLER=${MNN_ASSEMBLER} (${target})"
 }
 
 for id in "$@"; do

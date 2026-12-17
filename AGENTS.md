@@ -28,3 +28,5 @@ dist/                 # 本地打出来的包，不入库
 平台 id：`macos-arm64`、`macos-x86_64`、`ios-arm64`、`ios-simulator-arm64`、`ios-simulator-x86_64`、`android-arm64-v8a`、`android-armeabi-v7a`、`linux-x86_64`、`windows-x64`、`windows-x86`、`wasm`。
 
 编译缓存放 `build/<平台>/`。不要把缓存放在 `build/` 根上。
+
+`windows-x64` 的 MNN 要编进 `.S` GEMM。构建前把 `MNN_ASSEMBLER` 指到 mingw-w64 的 `as.exe`（目标三元组含 `mingw`）。CI 用 Chocolatey 的 `mingw` 包。不要用 Git 自带的 `usr/bin/as.exe`，那个产物 MSVC 链不进去。`windows-x86` 上游只走 C++ kernel。
