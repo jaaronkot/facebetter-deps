@@ -38,7 +38,12 @@ copy_one() {
   cp -f "${hit}" "${stage}/lib/"
 }
 
-if [[ "${id}" == windows-x64 ]]; then
+# OpenSSL's CMake sets OUTPUT_NAME per toolchain. Android is crypto_1_1,
+# MSVC x64 is crypto-1_1-x64, other MSVC is crypto-1_1, everyone else is crypto.
+if [[ "${id}" == android-* ]]; then
+  copy_one "${src}/openssl" 'libcrypto_1_1.a'
+  copy_one "${src}/openssl" 'libssl_1_1.a'
+elif [[ "${id}" == windows-x64 ]]; then
   copy_one "${src}/openssl" 'libcrypto-1_1-x64.lib'
   copy_one "${src}/openssl" 'libssl-1_1-x64.lib'
 elif [[ "${id}" == windows-* ]]; then

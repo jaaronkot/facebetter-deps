@@ -110,24 +110,18 @@ jobs:
         if: matrix.kind == 'windows'
         run: choco install ninja -y
 
-      - name: Setup Java 17
+      - name: Install Android NDK r27d
+        id: setup-ndk
         if: matrix.kind == 'android'
-        uses: actions/setup-java@v4
+        uses: nttld/setup-ndk@v1
         with:
-          distribution: temurin
-          java-version: "17"
+          ndk-version: r27d
+          add-to-path: false
 
-      - name: Install Android SDK
+      - name: Export Android NDK
         if: matrix.kind == 'android'
-        uses: android-actions/setup-android@v3
-
-      - name: Download NDK 27.3
-        if: matrix.kind == 'android'
-        run: |
-          set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "ndk;27.3.13750724"
-          echo "ANDROID_NDK=${ANDROID_SDK_ROOT}/ndk/27.3.13750724" >> "${GITHUB_ENV}"
+        shell: bash
+        run: echo "ANDROID_NDK=${{ steps.setup-ndk.outputs.ndk-path }}" >> "${GITHUB_ENV}"
 
       - name: Install Emscripten
         if: matrix.kind == 'wasm'
@@ -231,11 +225,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download macOS and iOS
+      - name: Download macOS
         uses: actions/download-artifact@v4
         with:
-          pattern: macos|ios
-          path: artifacts
+          name: macos
+          path: artifacts/macos
+
+      - name: Download iOS
+        uses: actions/download-artifact@v4
+        with:
+          name: ios
+          path: artifacts/ios
 
       - name: Create static xcframeworks
         shell: bash
