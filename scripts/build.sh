@@ -18,14 +18,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 NDK="${ANDROID_NDK:-${HOME}/Library/Android/sdk/ndk/27.3.13750724}"
-IOS_TC="${FB_IOS_TOOLCHAIN:-${ROOT}/../fb/cmake/ios.toolchain.cmake}"
+IOS_TC="${FB_IOS_TOOLCHAIN:-${ROOT}/cmake/ios.toolchain.cmake}"
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 <platform> [platform...]" >&2
   echo "  macos-arm64 macos-x86_64" >&2
   echo "  ios-arm64 ios-simulator-arm64 ios-simulator-x86_64" >&2
   echo "  android-arm64-v8a android-armeabi-v7a" >&2
-  echo "  linux-x86_64 windows-x64" >&2
+  echo "  linux-x86_64 windows-x64 windows-x86 wasm" >&2
   exit 2
 fi
 
@@ -59,8 +59,29 @@ toolchain_args() {
       ;;
     linux-x86_64)
       ;;
-    windows-x64)
+    windows-x64|windows-x86)
       printf '%s\0' -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+      ;;
+    wasm)
+      local em_bin em_dir em_tc
+      em_bin="$(command -v emcc || true)"
+      if [[ -z "${em_bin}" ]]; then
+        echo "emcc not found. Install Emscripten before building wasm." >&2
+        exit 1
+      fi
+      em_dir="$(cd "$(dirname "${em_bin}")" && pwd)"
+      if [[ -f "${em_dir}/cmake/Modules/Platform/Emscripten.cmake" ]]; then
+        em_tc="${em_dir}/cmake/Modules/Platform/Emscripten.cmake"
+      elif [[ -n "${EMSDK:-}" && -f "${EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" ]]; then
+        em_tc="${EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
+      else
+        echo "Emscripten CMake toolchain not found next to ${em_bin}" >&2
+        exit 1
+      fi
+      # SSE kernels lower to WASM SIMD. The host page is not built with pthreads.
+      printf '%s\0' -DCMAKE_TOOLCHAIN_FILE="${em_tc}" \
+        "-DCMAKE_C_FLAGS=-msimd128 -msse4.1" \
+        "-DCMAKE_CXX_FLAGS=-msimd128 -msse4.1"
       ;;
     *)
       echo "Unknown platform: ${id}" >&2
@@ -135,6 +156,14 @@ build_platform() {
   )
   if [[ "${android}" -eq 1 ]]; then
     mnn_opts+=(-DMNN_BUILD_FOR_ANDROID_COMMAND=ON)
+  fi
+  if [[ "${id}" == wasm ]]; then
+    mnn_opts+=(
+      -DMNN_USE_SSE=ON
+      -DMNN_AVX2=OFF
+      -DMNN_USE_THREAD_POOL=OFF
+      -DMNN_FORBID_MULTI_THREAD=ON
+    )
   fi
 
   cmake_lib() {

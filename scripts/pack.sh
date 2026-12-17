@@ -38,15 +38,21 @@ copy_one() {
   cp -f "${hit}" "${stage}/lib/"
 }
 
-if [[ "${id}" == windows-* ]]; then
+if [[ "${id}" == windows-x64 ]]; then
   copy_one "${src}/openssl" 'libcrypto-1_1-x64.lib'
   copy_one "${src}/openssl" 'libssl-1_1-x64.lib'
+elif [[ "${id}" == windows-* ]]; then
+  copy_one "${src}/openssl" 'libcrypto-1_1.lib'
+  copy_one "${src}/openssl" 'libssl-1_1.lib'
+else
+  copy_one "${src}/openssl" 'libcrypto.a'
+  copy_one "${src}/openssl" 'libssl.a'
+fi
+if [[ "${id}" == windows-* ]]; then
   copy_one "${src}/libyuv" 'yuv.lib'
   copy_one "${src}/spdlog" 'spdlog.lib'
   copy_one "${src}/mnn" 'MNN.lib'
 else
-  copy_one "${src}/openssl" 'libcrypto.a'
-  copy_one "${src}/openssl" 'libssl.a'
   copy_one "${src}/libyuv" 'libyuv.a'
   copy_one "${src}/spdlog" 'libspdlog.a'
   copy_one "${src}/mnn" 'libMNN.a'
