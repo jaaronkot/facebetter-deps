@@ -1,7 +1,6 @@
-# Manually build static libraries for every platform fb ships.
-# Each platform is a checkbox, on by default.
-# mode=compile uploads archives as workflow artifacts.
-# mode=release also publishes the selected archives on a GitHub Release tag.
+# One job per platform. Architectures inside a platform build on that job.
+# macOS and iOS run separately, then a macOS job wraps both into static xcframeworks.
+# mode=compile uploads the platform archives. mode=release also publishes them.
 name: Build deps
 
 on:
@@ -19,44 +18,24 @@ on:
         required: false
         type: string
         default: ""
-      macos_arm64:
-        description: macOS arm64
+      macos:
+        description: macOS（arm64 + x86_64）
         type: boolean
         default: true
-      macos_x86_64:
-        description: macOS x86_64
+      ios:
+        description: iOS（真机 + 模拟器 arm64/x86_64）
         type: boolean
         default: true
-      ios_arm64:
-        description: iOS 真机 arm64
+      android:
+        description: Android（arm64-v8a + armeabi-v7a）
         type: boolean
         default: true
-      ios_simulator_arm64:
-        description: iOS 模拟器 arm64
-        type: boolean
-        default: true
-      ios_simulator_x86_64:
-        description: iOS 模拟器 x86_64
-        type: boolean
-        default: true
-      android_arm64_v8a:
-        description: Android arm64-v8a
-        type: boolean
-        default: true
-      android_armeabi_v7a:
-        description: Android armeabi-v7a
-        type: boolean
-        default: true
-      linux_x86_64:
+      linux:
         description: Linux x86_64
         type: boolean
         default: true
-      windows_x64:
-        description: Windows x64
-        type: boolean
-        default: true
-      windows_x86:
-        description: Windows x86
+      windows:
+        description: Windows（x64 + x86）
         type: boolean
         default: true
       wasm:
@@ -76,37 +55,27 @@ jobs:
       - name: Select platforms
         id: set
         env:
-          macos_arm64: ${{ inputs.macos_arm64 }}
-          macos_x86_64: ${{ inputs.macos_x86_64 }}
-          ios_arm64: ${{ inputs.ios_arm64 }}
-          ios_simulator_arm64: ${{ inputs.ios_simulator_arm64 }}
-          ios_simulator_x86_64: ${{ inputs.ios_simulator_x86_64 }}
-          android_arm64_v8a: ${{ inputs.android_arm64_v8a }}
-          android_armeabi_v7a: ${{ inputs.android_armeabi_v7a }}
-          linux_x86_64: ${{ inputs.linux_x86_64 }}
-          windows_x64: ${{ inputs.windows_x64 }}
-          windows_x86: ${{ inputs.windows_x86 }}
+          macos: ${{ inputs.macos }}
+          ios: ${{ inputs.ios }}
+          android: ${{ inputs.android }}
+          linux: ${{ inputs.linux }}
+          windows: ${{ inputs.windows }}
           wasm: ${{ inputs.wasm }}
         run: |
           python3 - << 'PY'
           import json, os
           spec = [
-              ("macos_arm64", "macos-arm64", "macos-latest", "apple", "x64"),
-              ("macos_x86_64", "macos-x86_64", "macos-latest", "apple", "x64"),
-              ("ios_arm64", "ios-arm64", "macos-latest", "apple", "x64"),
-              ("ios_simulator_arm64", "ios-simulator-arm64", "macos-latest", "apple", "x64"),
-              ("ios_simulator_x86_64", "ios-simulator-x86_64", "macos-latest", "apple", "x64"),
-              ("android_arm64_v8a", "android-arm64-v8a", "ubuntu-22.04", "android", "x64"),
-              ("android_armeabi_v7a", "android-armeabi-v7a", "ubuntu-22.04", "android", "x64"),
-              ("linux_x86_64", "linux-x86_64", "ubuntu-22.04", "linux", "x64"),
-              ("windows_x64", "windows-x64", "windows-latest", "windows", "x64"),
-              ("windows_x86", "windows-x86", "windows-latest", "windows", "x86"),
-              ("wasm", "wasm", "ubuntu-22.04", "wasm", "x64"),
+              ("macos", "macos-latest", "macos"),
+              ("ios", "macos-latest", "ios"),
+              ("android", "ubuntu-22.04", "android"),
+              ("linux", "ubuntu-22.04", "linux"),
+              ("windows", "windows-latest", "windows"),
+              ("wasm", "ubuntu-22.04", "wasm"),
           ]
           rows = []
-          for key, pid, runner, kind, msvc in spec:
-              if os.environ.get(key) == "true":
-                  rows.append({"id": pid, "os": runner, "kind": kind, "msvc": msvc})
+          for pid, runner, kind in spec:
+              if os.environ.get(pid) == "true":
+                  rows.append({"id": pid, "os": runner, "kind": kind})
           if not rows:
               raise SystemExit("Select at least one platform")
           delim = "DEPS_MATRIX"
@@ -134,14 +103,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build
 
       - name: Install Ninja on macOS
-        if: matrix.kind == 'apple'
+        if: matrix.kind == 'macos' || matrix.kind == 'ios'
         run: command -v ninja >/dev/null || brew install ninja
-
-      - name: Setup MSVC
-        if: matrix.kind == 'windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.msvc }}
 
       - name: Install Ninja on Windows
         if: matrix.kind == 'windows'
@@ -154,7 +117,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android NDK
+      - name: Install Android SDK
         if: matrix.kind == 'android'
         uses: android-actions/setup-android@v3
 
@@ -172,17 +135,85 @@ jobs:
         with:
           version: 7.0.5
 
-      - name: Build and pack
+      - name: Build macOS
+        if: matrix.kind == 'macos'
         shell: bash
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: 4
         run: |
           set -euo pipefail
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
-          fi
-          ./scripts/build.sh "${{ matrix.id }}"
-          ./scripts/pack.sh "${{ matrix.id }}"
+          ./scripts/build.sh macos-arm64 macos-x86_64
+          ./scripts/pack.sh macos-arm64
+          ./scripts/pack.sh macos-x86_64
+          ./scripts/assemble.sh macos
+
+      - name: Build iOS
+        if: matrix.kind == 'ios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh ios-arm64 ios-simulator-arm64 ios-simulator-x86_64
+          ./scripts/pack.sh ios-arm64
+          ./scripts/pack.sh ios-simulator-arm64
+          ./scripts/pack.sh ios-simulator-x86_64
+          ./scripts/assemble.sh ios
+
+      - name: Build Android
+        if: matrix.kind == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh android-arm64-v8a android-armeabi-v7a
+          ./scripts/pack.sh android-arm64-v8a
+          ./scripts/pack.sh android-armeabi-v7a
+          ./scripts/assemble.sh android
+
+      - name: Build Linux
+        if: matrix.kind == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh linux-x86_64
+          ./scripts/pack.sh linux-x86_64
+          ./scripts/assemble.sh linux
+
+      - name: Build WebAssembly
+        if: matrix.kind == 'wasm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh wasm
+          ./scripts/pack.sh wasm
+          ./scripts/assemble.sh wasm
+
+      - name: Setup MSVC x64
+        if: matrix.kind == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build Windows x64
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          ./scripts/build.sh windows-x64
+          ./scripts/pack.sh windows-x64
+
+      - name: Setup MSVC x86
+        if: matrix.kind == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build Windows x86
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          ./scripts/build.sh windows-x86
+          ./scripts/pack.sh windows-x86
+          ./scripts/assemble.sh windows
 
       - name: Upload package
         uses: actions/upload-artifact@v4
@@ -191,9 +222,47 @@ jobs:
           path: dist/${{ matrix.id }}.tar.gz
           if-no-files-found: error
 
-  release:
-    if: inputs.mode == 'release'
+  apple:
+    name: apple-xcframework
     needs: build
+    if: inputs.macos && inputs.ios
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download macOS and iOS
+        uses: actions/download-artifact@v4
+        with:
+          pattern: macos|ios
+          path: artifacts
+
+      - name: Create static xcframeworks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          tar -C work -xzf artifacts/macos/macos.tar.gz
+          tar -C work -xzf artifacts/ios/ios.tar.gz
+          ./scripts/assemble.sh apple \
+            work/macos-arm64_x86_64 \
+            work/ios-arm64 \
+            work/ios-arm64_x86_64-simulator
+
+      - name: Upload Apple package
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple
+          path: dist/apple.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: >-
+      always() &&
+      inputs.mode == 'release' &&
+      needs.build.result == 'success' &&
+      (needs.apple.result == 'success' || needs.apple.result == 'skipped')
+    needs: [build, apple]
     runs-on: ubuntu-latest
     steps:
       - name: Check version
@@ -219,12 +288,18 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh dist
+          upload=()
           notes="Static libraries from ${GITHUB_SHA}."
           notes+=$'\n\n'
           for f in dist/*.tar.gz; do
-            notes+="- $(basename "${f}")"$'\n'
+            base="$(basename "${f}")"
+            if [[ -f dist/apple.tar.gz && ( "${base}" == "macos.tar.gz" || "${base}" == "ios.tar.gz" ) ]]; then
+              continue
+            fi
+            upload+=("${f}")
+            notes+="- ${base}"$'\n'
           done
-          gh release create "${VERSION}" dist/*.tar.gz \
+          gh release create "${VERSION}" "${upload[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${VERSION}" \
             --notes "${notes}"

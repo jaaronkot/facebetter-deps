@@ -69,12 +69,20 @@ toolchain_args() {
         echo "emcc not found. Install Emscripten before building wasm." >&2
         exit 1
       fi
-      em_dir="$(cd "$(dirname "${em_bin}")" && pwd)"
-      if [[ -f "${em_dir}/cmake/Modules/Platform/Emscripten.cmake" ]]; then
-        em_tc="${em_dir}/cmake/Modules/Platform/Emscripten.cmake"
-      elif [[ -n "${EMSDK:-}" && -f "${EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" ]]; then
-        em_tc="${EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
-      else
+      em_bin="$(realpath "${em_bin}")"
+      em_dir="$(dirname "${em_bin}")"
+      em_tc=""
+      for candidate in \
+        "${em_dir}/cmake/Modules/Platform/Emscripten.cmake" \
+        "${em_dir}/../libexec/cmake/Modules/Platform/Emscripten.cmake" \
+        "${EMSDK:-}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
+      do
+        if [[ -f "${candidate}" ]]; then
+          em_tc="$(realpath "${candidate}")"
+          break
+        fi
+      done
+      if [[ -z "${em_tc}" ]]; then
         echo "Emscripten CMake toolchain not found next to ${em_bin}" >&2
         exit 1
       fi
@@ -175,16 +183,39 @@ build_platform() {
         "-DCMAKE_C_FLAGS=-msimd128 -msse4.1"
         "-DCMAKE_CXX_FLAGS=-msimd128 -msse4.1"
       )
+    elif [[ "${id}" == wasm && "${name}" == spdlog ]]; then
+      # Emscripten 7 no longer exposes malloc/std::abort through the headers
+      # fmt and spdlog include.
+      simd+=("-DCMAKE_CXX_FLAGS=-include stdlib.h -include cstdlib")
     fi
-    echo "===== ${id} ${name} ====="
-    cmake -S "${ROOT}/libs/${name}" -B "${b}/${name}" -G Ninja \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-      -DCMAKE_CXX_STANDARD=17 \
-      "${tc[@]}" \
-      "${simd[@]}" \
-      "$@"
-    cmake --build "${b}/${name}" -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+    local jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-}"
+    if [[ -z "${jobs}" ]]; then
+      if jobs="$(nproc 2>/dev/null)" && [[ -n "${jobs}" ]]; then
+        :
+      elif [[ -n "${NUMBER_OF_PROCESSORS:-}" ]]; then
+        jobs="${NUMBER_OF_PROCESSORS}"
+      elif jobs="$(sysctl -n hw.ncpu 2>/dev/null)" && [[ -n "${jobs}" ]]; then
+        :
+      else
+        jobs=4
+      fi
+    fi
+    echo "===== ${id} ${name} (${jobs} jobs) ====="
+    local -a cmd=(
+      cmake -S "${ROOT}/libs/${name}" -B "${b}/${name}" -G Ninja
+      -DCMAKE_BUILD_TYPE=Release
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      -DCMAKE_CXX_STANDARD=17
+    )
+    if [[ ${#tc[@]} -gt 0 ]]; then
+      cmd+=("${tc[@]}")
+    fi
+    if [[ ${#simd[@]} -gt 0 ]]; then
+      cmd+=("${simd[@]}")
+    fi
+    cmd+=("$@")
+    "${cmd[@]}"
+    cmake --build "${b}/${name}" -j "${jobs}"
   }
 
   want() { [[ -z "${only}" || "${only}" == "$1" ]]; }
@@ -194,17 +225,25 @@ build_platform() {
     # The vendored OpenSSL CMake turns /MD into /MT unless this is set.
     openssl_opts+=(-DMSVC_DYNAMIC_RUNTIME=ON)
   fi
-  want openssl && cmake_lib openssl "${openssl_opts[@]}"
-  want libyuv && cmake_lib libyuv -DUNIT_TEST=OFF
-  want spdlog && cmake_lib spdlog \
-    -DBUILD_SHARED_LIBS=OFF \
-    -DSPDLOG_BUILD_PIC=ON \
-    -DSPDLOG_BUILD_TESTS=OFF \
-    -DSPDLOG_BUILD_EXAMPLE=OFF \
-    -DSPDLOG_FMT_EXTERNAL=OFF \
-    -DSPDLOG_INSTALL=OFF \
-    -DSPDLOG_NO_EXCEPTIONS=ON
-  want mnn && cmake_lib mnn "${mnn_opts[@]}"
+  if want openssl; then
+    cmake_lib openssl "${openssl_opts[@]}"
+  fi
+  if want libyuv; then
+    cmake_lib libyuv -DUNIT_TEST=OFF
+  fi
+  if want spdlog; then
+    cmake_lib spdlog \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DSPDLOG_BUILD_PIC=ON \
+      -DSPDLOG_BUILD_TESTS=OFF \
+      -DSPDLOG_BUILD_EXAMPLE=OFF \
+      -DSPDLOG_FMT_EXTERNAL=OFF \
+      -DSPDLOG_INSTALL=OFF \
+      -DSPDLOG_NO_EXCEPTIONS=ON
+  fi
+  if want mnn; then
+    cmake_lib mnn "${mnn_opts[@]}"
+  fi
 }
 
 for id in "$@"; do
