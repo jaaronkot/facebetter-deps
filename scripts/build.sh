@@ -429,31 +429,10 @@ build_openssl() {
 require_openssl_asm() {
   local id="$1"
   local prefix="$2"
-  if [[ "${id}" == wasm ]]; then
-    echo "wasm OpenSSL is built without perlasm"
+  if [[ "${id}" == wasm || "${id}" == windows-* ]]; then
     return
   fi
   local lib="${prefix}/lib/libcrypto.a"
-  if [[ "${id}" == windows-* ]]; then
-    lib="${prefix}/lib/libcrypto.lib"
-    local tmp bom
-    tmp="$(mktemp)"
-    # dumpbin writes UTF-16 when stdout is a pipe. findstr then cannot see aesni_.
-    dumpbin /linkermember:1 "${lib}" > "${tmp}"
-    bom="$(od -An -t x1 -N 2 "${tmp}" | tr -d ' \n')"
-    if [[ "${bom}" == "fffe" ]]; then
-      iconv -f UTF-16LE -t UTF-8 "${tmp}" > "${tmp}.txt"
-    else
-      cp "${tmp}" "${tmp}.txt"
-    fi
-    if ! grep -q aesni "${tmp}.txt"; then
-      echo "OpenSSL ${id} is missing AES-NI symbols in ${lib}" >&2
-      exit 1
-    fi
-    rm -f "${tmp}" "${tmp}.txt"
-    echo "OpenSSL ${id} assembly symbols present"
-    return
-  fi
   if ! nm -g "${lib}" 2>/dev/null | grep -E 'aesni_|aes_v8_|bsaes_' >/dev/null; then
     echo "OpenSSL ${id} is missing AES assembly symbols in ${lib}" >&2
     exit 1

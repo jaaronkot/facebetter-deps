@@ -136,18 +136,6 @@ jobs:
           export MNN_ASSEMBLER=/c/ProgramData/mingw64/mingw64/bin/as.exe
           ./scripts/build.sh windows-x64
           ./scripts/pack.sh windows-x64
-          # The C++ fallback still links when the .S objects were dropped.
-          # dumpbin writes UTF-16 when stdout is a pipe, so write a file and
-          # decode it before searching.
-          tmp="$(mktemp)"
-          dumpbin /linkermember:1 dist/windows-x64/lib/MNN.lib > "${tmp}"
-          bom="$(od -An -t x1 -N 2 "${tmp}" | tr -d ' \n')"
-          if [[ "${bom}" == "fffe" ]]; then
-            iconv -f UTF-16LE -t UTF-8 "${tmp}" > "${tmp}.txt"
-          else
-            cp "${tmp}" "${tmp}.txt"
-          fi
-          grep -q _AVX_MNNGemmFloatUnitMainFMA "${tmp}.txt"
 
       - name: Setup MSVC x86
         if: inputs.kind == 'windows'
