@@ -1,5 +1,6 @@
 # One job per platform. Architectures inside a platform build on that job.
-# macOS and iOS run separately, then a macOS job wraps both into static xcframeworks.
+# macOS and iOS are a separate matrix. The xcframework job waits only for those
+# two, then a macOS job wraps both into static xcframeworks.
 # mode=compile uploads the platform archives. mode=release also publishes them.
 name: Build deps
 
@@ -50,7 +51,10 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.set.outputs.matrix }}
+      apple: ${{ steps.set.outputs.apple }}
+      other: ${{ steps.set.outputs.other }}
+      has_apple: ${{ steps.set.outputs.has_apple }}
+      has_other: ${{ steps.set.outputs.has_other }}
     steps:
       - name: Select platforms
         id: set
@@ -65,187 +69,64 @@ jobs:
           python3 - << 'PY'
           import json, os
           spec = [
-              ("macos", "macos-latest", "macos"),
-              ("ios", "macos-latest", "ios"),
-              ("android", "ubuntu-22.04", "android"),
-              ("linux", "ubuntu-22.04", "linux"),
-              ("windows", "windows-latest", "windows"),
-              ("wasm", "ubuntu-22.04", "wasm"),
+              ("macos", "macos-latest", "apple"),
+              ("ios", "macos-latest", "apple"),
+              ("android", "ubuntu-22.04", "other"),
+              ("linux", "ubuntu-22.04", "other"),
+              ("windows", "windows-latest", "other"),
+              ("wasm", "ubuntu-22.04", "other"),
           ]
-          rows = []
-          for pid, runner, kind in spec:
+          groups = {"apple": [], "other": []}
+          for pid, runner, group in spec:
               if os.environ.get(pid) == "true":
-                  rows.append({"id": pid, "os": runner, "kind": kind})
-          if not rows:
+                  groups[group].append({"id": pid, "os": runner, "kind": pid})
+          if not groups["apple"] and not groups["other"]:
               raise SystemExit("Select at least one platform")
-          delim = "DEPS_MATRIX"
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"matrix<<{delim}\n")
-              fh.write(json.dumps(rows))
+
+          def emit(fh, name, value):
+              delim = f"DEPS_{name.upper()}"
+              fh.write(f"{name}<<{delim}\n")
+              fh.write(value)
               fh.write(f"\n{delim}\n")
-          print("platforms:", ", ".join(row["id"] for row in rows))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              emit(fh, "apple", json.dumps(groups["apple"]))
+              emit(fh, "other", json.dumps(groups["other"]))
+              fh.write(f"has_apple={'true' if groups['apple'] else 'false'}\n")
+              fh.write(f"has_other={'true' if groups['other'] else 'false'}\n")
+          chosen = [row["id"] for rows in groups.values() for row in rows]
+          print("platforms:", ", ".join(chosen))
           PY
+
+  apple-build:
+    name: ${{ matrix.id }}
+    needs: prepare
+    if: needs.prepare.outputs.has_apple == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.apple) }}
+    uses: ./.github/workflows/build-platform.yml
+    with:
+      kind: ${{ matrix.kind }}
+      os: ${{ matrix.os }}
 
   build:
     name: ${{ matrix.id }}
     needs: prepare
-    runs-on: ${{ matrix.os }}
+    if: needs.prepare.outputs.has_other == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Linux build tools
-        if: matrix.kind == 'linux' || matrix.kind == 'android' || matrix.kind == 'wasm'
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build
-
-      - name: Install Ninja on macOS
-        if: matrix.kind == 'macos' || matrix.kind == 'ios'
-        run: command -v ninja >/dev/null || brew install ninja
-
-      - name: Install Ninja on Windows
-        if: matrix.kind == 'windows'
-        run: choco install ninja -y
-
-      - name: Install Android NDK r27d
-        id: setup-ndk
-        if: matrix.kind == 'android'
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r27d
-          add-to-path: false
-
-      - name: Export Android NDK
-        if: matrix.kind == 'android'
-        shell: bash
-        run: echo "ANDROID_NDK=${{ steps.setup-ndk.outputs.ndk-path }}" >> "${GITHUB_ENV}"
-
-      - name: Install Emscripten
-        if: matrix.kind == 'wasm'
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 7.0.5
-
-      - name: Build macOS
-        if: matrix.kind == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./scripts/build.sh macos-arm64 macos-x86_64
-          ./scripts/pack.sh macos-arm64
-          ./scripts/pack.sh macos-x86_64
-          ./scripts/assemble.sh macos
-
-      - name: Build iOS
-        if: matrix.kind == 'ios'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./scripts/build.sh ios-arm64 ios-simulator-arm64 ios-simulator-x86_64
-          ./scripts/pack.sh ios-arm64
-          ./scripts/pack.sh ios-simulator-arm64
-          ./scripts/pack.sh ios-simulator-x86_64
-          ./scripts/assemble.sh ios
-
-      - name: Build Android
-        if: matrix.kind == 'android'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./scripts/build.sh android-arm64-v8a android-armeabi-v7a
-          ./scripts/pack.sh android-arm64-v8a
-          ./scripts/pack.sh android-armeabi-v7a
-          ./scripts/assemble.sh android
-
-      - name: Build Linux
-        if: matrix.kind == 'linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./scripts/build.sh linux-x86_64
-          ./scripts/pack.sh linux-x86_64
-          ./scripts/assemble.sh linux
-
-      - name: Build WebAssembly
-        if: matrix.kind == 'wasm'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./scripts/build.sh wasm
-          ./scripts/pack.sh wasm
-          ./scripts/assemble.sh wasm
-
-      - name: Install MinGW assembler
-        if: matrix.kind == 'windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
-          # MNN windows-x64 assembles *.S with mingw-w64 as.exe. Without it the
-          # GEMM kernels stay on the slower C++ path. Pin the package: its
-          # install directory has moved before. 16.2.0 extracts as.exe to
-          # ProgramData\mingw64\mingw64\bin, which build.sh does not search.
-          choco install mingw --version=16.2.0 -y --no-progress
-          test -f /c/ProgramData/mingw64/mingw64/bin/as.exe
-          # OpenSSL's x86/x64 perlasm is NASM, not the MinGW assembler above.
-          choco install nasm -y --no-progress
-          choco install strawberryperl -y --no-progress
-          test -x /c/Strawberry/perl/bin/perl.exe
-          test -n "$(command -v nasm)"
-
-      - name: Setup MSVC x64
-        if: matrix.kind == 'windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Build Windows x64
-        if: matrix.kind == 'windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="/c/Strawberry/perl/bin:/c/ProgramData/chocolatey/bin:${PATH}"
-          # 64-bit as.exe. build.sh also accepts mingw32's as.exe, which cannot
-          # assemble these kernels.
-          export MNN_ASSEMBLER=/c/ProgramData/mingw64/mingw64/bin/as.exe
-          ./scripts/build.sh windows-x64
-          ./scripts/pack.sh windows-x64
-          # The C++ fallback still links when the .S objects were dropped.
-          # dumpbin writes UTF-16 when stdout is a pipe; drop the NULs so
-          # findstr can see the symbol. findstr exits 1 when it is absent.
-          dumpbin /symbols dist/windows-x64/lib/MNN.lib \
-            | tr -d '\000' \
-            | findstr _AVX_MNNGemmFloatUnitMainFMA
-
-      - name: Setup MSVC x86
-        if: matrix.kind == 'windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
-
-      - name: Build Windows x86
-        if: matrix.kind == 'windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="/c/Strawberry/perl/bin:/c/ProgramData/chocolatey/bin:${PATH}"
-          ./scripts/build.sh windows-x86
-          ./scripts/pack.sh windows-x86
-          ./scripts/assemble.sh windows
-
-      - name: Upload package
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.id }}
-          path: dist/${{ matrix.id }}.tar.gz
-          if-no-files-found: error
+        include: ${{ fromJson(needs.prepare.outputs.other) }}
+    uses: ./.github/workflows/build-platform.yml
+    with:
+      kind: ${{ matrix.kind }}
+      os: ${{ matrix.os }}
 
   apple:
     name: apple-xcframework
-    needs: build
+    needs: apple-build
     if: inputs.macos && inputs.ios
     runs-on: macos-latest
     steps:
@@ -287,9 +168,10 @@ jobs:
     if: >-
       always() &&
       inputs.mode == 'release' &&
-      needs.build.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.apple-build.result == 'success' || needs.apple-build.result == 'skipped') &&
       (needs.apple.result == 'success' || needs.apple.result == 'skipped')
-    needs: [build, apple]
+    needs: [build, apple-build, apple]
     runs-on: ubuntu-latest
     steps:
       - name: Check version

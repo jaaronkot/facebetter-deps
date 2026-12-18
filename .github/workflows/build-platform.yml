@@ -1,0 +1,167 @@
+# Build and pack one platform. Called by Build deps.
+name: Build one platform
+
+on:
+  workflow_call:
+    inputs:
+      kind:
+        description: Platform id
+        required: true
+        type: string
+      os:
+        description: GitHub-hosted runner
+        required: true
+        type: string
+
+jobs:
+  build:
+    name: ${{ inputs.kind }}
+    runs-on: ${{ inputs.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build tools
+        if: inputs.kind == 'linux' || inputs.kind == 'android' || inputs.kind == 'wasm'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build
+
+      - name: Install Ninja on macOS
+        if: inputs.kind == 'macos' || inputs.kind == 'ios'
+        run: command -v ninja >/dev/null || brew install ninja
+
+      - name: Install Ninja on Windows
+        if: inputs.kind == 'windows'
+        run: choco install ninja -y
+
+      - name: Install Android NDK r27d
+        id: setup-ndk
+        if: inputs.kind == 'android'
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+          add-to-path: false
+
+      - name: Export Android NDK
+        if: inputs.kind == 'android'
+        shell: bash
+        run: echo "ANDROID_NDK=${{ steps.setup-ndk.outputs.ndk-path }}" >> "${GITHUB_ENV}"
+
+      - name: Install Emscripten
+        if: inputs.kind == 'wasm'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+
+      - name: Build macOS
+        if: inputs.kind == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh macos-arm64 macos-x86_64
+          ./scripts/pack.sh macos-arm64
+          ./scripts/pack.sh macos-x86_64
+          ./scripts/assemble.sh macos
+
+      - name: Build iOS
+        if: inputs.kind == 'ios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh ios-arm64 ios-simulator-arm64 ios-simulator-x86_64
+          ./scripts/pack.sh ios-arm64
+          ./scripts/pack.sh ios-simulator-arm64
+          ./scripts/pack.sh ios-simulator-x86_64
+          ./scripts/assemble.sh ios
+
+      - name: Build Android
+        if: inputs.kind == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh android-arm64-v8a android-armeabi-v7a
+          ./scripts/pack.sh android-arm64-v8a
+          ./scripts/pack.sh android-armeabi-v7a
+          ./scripts/assemble.sh android
+
+      - name: Build Linux
+        if: inputs.kind == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh linux-x86_64
+          ./scripts/pack.sh linux-x86_64
+          ./scripts/assemble.sh linux
+
+      - name: Build WebAssembly
+        if: inputs.kind == 'wasm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh wasm
+          ./scripts/pack.sh wasm
+          ./scripts/assemble.sh wasm
+
+      - name: Install MinGW assembler
+        if: inputs.kind == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          # MNN windows-x64 assembles *.S with mingw-w64 as.exe. Without it the
+          # GEMM kernels stay on the slower C++ path. Pin the package: its
+          # install directory has moved before. 16.2.0 extracts as.exe to
+          # ProgramData\mingw64\mingw64\bin, which build.sh does not search.
+          choco install mingw --version=16.2.0 -y --no-progress
+          test -f /c/ProgramData/mingw64/mingw64/bin/as.exe
+          # OpenSSL's x86/x64 perlasm is NASM, not the MinGW assembler above.
+          choco install nasm -y --no-progress
+          choco install strawberryperl -y --no-progress
+          test -x /c/Strawberry/perl/bin/perl.exe
+          test -n "$(command -v nasm)"
+
+      - name: Setup MSVC x64
+        if: inputs.kind == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build Windows x64
+        if: inputs.kind == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/Strawberry/perl/bin:/c/ProgramData/chocolatey/bin:${PATH}"
+          # 64-bit as.exe. build.sh also accepts mingw32's as.exe, which cannot
+          # assemble these kernels.
+          export MNN_ASSEMBLER=/c/ProgramData/mingw64/mingw64/bin/as.exe
+          ./scripts/build.sh windows-x64
+          ./scripts/pack.sh windows-x64
+          # The C++ fallback still links when the .S objects were dropped.
+          # dumpbin writes UTF-16 when stdout is a pipe; drop the NULs so
+          # findstr can see the symbol. findstr exits 1 when it is absent.
+          dumpbin /symbols dist/windows-x64/lib/MNN.lib \
+            | tr -d '\000' \
+            | findstr _AVX_MNNGemmFloatUnitMainFMA
+
+      - name: Setup MSVC x86
+        if: inputs.kind == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build Windows x86
+        if: inputs.kind == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/Strawberry/perl/bin:/c/ProgramData/chocolatey/bin:${PATH}"
+          ./scripts/build.sh windows-x86
+          ./scripts/pack.sh windows-x86
+          ./scripts/assemble.sh windows
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.kind }}
+          path: dist/${{ inputs.kind }}.tar.gz
+          if-no-files-found: error
