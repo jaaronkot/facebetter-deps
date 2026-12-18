@@ -10,7 +10,9 @@
 # iOS uses the same toolchain and its default deployment target (13.0).
 # Android uses NDK 27.3.13750724, android-24, c++_static.
 # MNN runs on CPU only (MNN_FORWARD_CPU). OpenCV stays on for ImageProcess.
-# ARM82 and AVX2 stay on for Precision_Low. GPU backends and SME2 are off.
+# ARM82 and AVX2 stay on for Precision_Low. GPU backends and AVX512 are off.
+# SME2 and MNN_USE_THREAD_POOL=OFF (GCD) are both upstream choices that ran
+# fb's models 1.4-3x slower on an Apple M5, so SME2 stays off and the pool on.
 # windows-x64 MNN also needs mingw-w64 as.exe. MSVC drops the .S GEMM kernels
 # unless MNN_ASSEMBLER points at that assembler, and the C++ fallback is slower.
 # Android passes MNN_BUILD_FOR_ANDROID_COMMAND so the OpenCV object library configures.
@@ -163,6 +165,7 @@ build_platform() {
     -DMNN_RKNN=OFF
     -DMNN_NEUROPILOT=OFF
     -DMNN_OPENMP=OFF
+    -DMNN_USE_THREAD_POOL=ON
   )
   if [[ "${android}" -eq 1 ]]; then
     mnn_opts+=(-DMNN_BUILD_FOR_ANDROID_COMMAND=ON)
