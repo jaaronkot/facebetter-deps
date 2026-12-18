@@ -224,11 +224,12 @@ build_platform() {
     fi
     cmd+=("$@")
     "${cmd[@]}"
-    local -a only_target=()
+    # macOS /bin/bash 3.2 treats "${empty[@]}" as unbound under set -u.
     if [[ "${name}" == libyuv ]]; then
-      only_target=(--target yuv)
+      cmake --build "${b}/${name}" -j "${jobs}" --target yuv
+    else
+      cmake --build "${b}/${name}" -j "${jobs}"
     fi
-    cmake --build "${b}/${name}" -j "${jobs}" "${only_target[@]}"
   }
 
   want() { [[ -z "${only}" || "${only}" == "$1" ]]; }
@@ -405,6 +406,12 @@ build_openssl() {
         echo "Windows OpenSSL needs NASM on PATH. MinGW as cannot assemble it." >&2
         exit 1
       fi
+      # Git for Windows provides GNU link.exe. nmake must run MSVC's link.exe.
+      if ! command -v cl >/dev/null 2>&1; then
+        echo "Windows OpenSSL needs cl.exe on PATH. Run from an MSVC environment." >&2
+        exit 1
+      fi
+      export PATH="$(dirname "$(command -v cl)"):${PATH}"
       perl "${configure}" "${target}" "${opts[@]}" \
         --prefix="${prefix}" --libdir=lib
       nmake
