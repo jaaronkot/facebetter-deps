@@ -38,20 +38,13 @@ copy_one() {
   cp -f "${hit}" "${stage}/lib/"
 }
 
-# OpenSSL's CMake sets OUTPUT_NAME per toolchain. Android is crypto_1_1,
-# MSVC x64 is crypto-1_1-x64, other MSVC is crypto-1_1, everyone else is crypto.
-if [[ "${id}" == android-* ]]; then
-  copy_one "${src}/openssl" 'libcrypto_1_1.a'
-  copy_one "${src}/openssl" 'libssl_1_1.a'
-elif [[ "${id}" == windows-x64 ]]; then
-  copy_one "${src}/openssl" 'libcrypto-1_1-x64.lib'
-  copy_one "${src}/openssl" 'libssl-1_1-x64.lib'
-elif [[ "${id}" == windows-* ]]; then
-  copy_one "${src}/openssl" 'libcrypto-1_1.lib'
-  copy_one "${src}/openssl" 'libssl-1_1.lib'
+# OpenSSL 3 installs libcrypto and libssl under build/<id>/openssl/install.
+if [[ "${id}" == windows-* ]]; then
+  copy_one "${src}/openssl/install" 'libcrypto.lib'
+  copy_one "${src}/openssl/install" 'libssl.lib'
 else
-  copy_one "${src}/openssl" 'libcrypto.a'
-  copy_one "${src}/openssl" 'libssl.a'
+  copy_one "${src}/openssl/install" 'libcrypto.a'
+  copy_one "${src}/openssl/install" 'libssl.a'
 fi
 if [[ "${id}" == windows-* ]]; then
   copy_one "${src}/libyuv" 'yuv.lib'
@@ -82,14 +75,12 @@ if [[ "${id}" == android-* ]]; then
   done
 fi
 
-mkdir -p "${stage}/include/openssl"
-cp -R "${ROOT}/libs/openssl/include/openssl/." "${stage}/include/openssl/"
-conf="$(find "${src}/openssl" -path '*/include/openssl/opensslconf.h' | head -n 1)"
-if [[ -z "${conf}" ]]; then
-  echo "opensslconf.h not found under ${src}/openssl" >&2
+if [[ ! -f "${src}/openssl/install/include/openssl/opensslconf.h" ]]; then
+  echo "opensslconf.h not found under ${src}/openssl/install" >&2
   exit 1
 fi
-cp -f "${conf}" "${stage}/include/openssl/opensslconf.h"
+mkdir -p "${stage}/include/openssl"
+cp -R "${src}/openssl/install/include/openssl/." "${stage}/include/openssl/"
 
 cp -R "${ROOT}/libs/libyuv/include/." "${stage}/include/"
 cp -R "${ROOT}/libs/spdlog/include/." "${stage}/include/"

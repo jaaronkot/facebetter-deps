@@ -1,13 +1,13 @@
 # Directory names have no version. On upgrade, change the line and replace libs/<name>/.
 # The prebuilt package version is the git tag, not this file.
 
-openssl        1.1.1w
-libyuv         1908
+openssl        3.5.10
+libyuv         1994  # 21e4fed99f7985967d2f41349e6492a20ef7eef0
 spdlog         1.15.3
 mnn            3.6.2
 glm            1.0.1
 nlohmann_json  3.12.0
-cpp-httplib    0.14.3
+cpp-httplib    0.71.0
 stb            snapshot
 ghc            1.5.14
 googletest     1.17.0

@@ -18,12 +18,12 @@ The package version is the git tag, such as `v1.0.0`. It is not the upstream ver
 | Directory | Version | Release package |
 |---|---|---|
 | `libs/mnn` | 3.6.2 | static library or xcframework slice |
-| `libs/openssl` | 1.1.1w | static library |
-| `libs/libyuv` | 1908 | static library |
+| `libs/openssl` | 3.5.10 | static library |
+| `libs/libyuv` | 1994 | static library |
 | `libs/spdlog` | 1.15.3 | static library |
 | `libs/glm` | 1.0.1 | headers |
 | `libs/nlohmann_json` | 3.12.0 | headers |
-| `libs/cpp-httplib` | 0.14.3 | headers |
+| `libs/cpp-httplib` | 0.71.0 | headers |
 | `libs/stb` | snapshot | headers |
 | `libs/ghc` | 1.5.14 | headers |
 | `libs/googletest` | 1.17.0 | not in the runtime package |

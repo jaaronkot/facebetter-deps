@@ -30,14 +30,23 @@ require_dir() {
 }
 
 same_opensslconf() {
-  local a="$1/include/openssl/opensslconf.h"
-  local b="$2/include/openssl/opensslconf.h"
-  if ! cmp -s "${a}" "${b}"; then
-    echo "opensslconf.h differs:" >&2
-    echo "  ${a}" >&2
-    echo "  ${b}" >&2
-    exit 1
-  fi
+  local name
+  for name in opensslconf.h configuration.h; do
+    local a="$1/include/openssl/${name}"
+    local b="$2/include/openssl/${name}"
+    if [[ ! -f "${a}" || ! -f "${b}" ]]; then
+      echo "Missing ${name}:" >&2
+      echo "  ${a}" >&2
+      echo "  ${b}" >&2
+      exit 1
+    fi
+    if ! cmp -s "${a}" "${b}"; then
+      echo "${name} differs:" >&2
+      echo "  ${a}" >&2
+      echo "  ${b}" >&2
+      exit 1
+    fi
+  done
 }
 
 lipo_slices() {

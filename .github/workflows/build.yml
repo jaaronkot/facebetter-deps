@@ -190,6 +190,11 @@ jobs:
           # ProgramData\mingw64\mingw64\bin, which build.sh does not search.
           choco install mingw --version=16.2.0 -y --no-progress
           test -f /c/ProgramData/mingw64/mingw64/bin/as.exe
+          # OpenSSL's x86/x64 perlasm is NASM, not the MinGW assembler above.
+          choco install nasm -y --no-progress
+          choco install strawberryperl -y --no-progress
+          test -x /c/Strawberry/perl/bin/perl.exe
+          test -n "$(command -v nasm)"
 
       - name: Setup MSVC x64
         if: matrix.kind == 'windows'
@@ -202,7 +207,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          export PATH="/c/Strawberry/perl/bin:/c/ProgramData/chocolatey/bin:${PATH}"
           # 64-bit as.exe. build.sh also accepts mingw32's as.exe, which cannot
           # assemble these kernels.
           export MNN_ASSEMBLER=/c/ProgramData/mingw64/mingw64/bin/as.exe
@@ -226,7 +231,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          export PATH="/c/Strawberry/perl/bin:/c/ProgramData/chocolatey/bin:${PATH}"
           ./scripts/build.sh windows-x86
           ./scripts/pack.sh windows-x86
           ./scripts/assemble.sh windows

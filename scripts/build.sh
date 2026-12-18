@@ -16,6 +16,9 @@
 # windows-x64 MNN also needs mingw-w64 as.exe. MSVC drops the .S GEMM kernels
 # unless MNN_ASSEMBLER points at that assembler, and the C++ fallback is slower.
 # Android passes MNN_BUILD_FOR_ANDROID_COMMAND so the OpenCV object library configures.
+# OpenSSL is the official 3.5 Configure build with assembly left on. Web has no
+# perlasm target, so that one build passes no-asm. Do not pass no-deprecated:
+# fb still calls HMAC().
 # FB_DEPS_ONLY=mnn rebuilds one library and keeps the others.
 set -euo pipefail
 
@@ -179,6 +182,19 @@ build_platform() {
     )
   fi
 
+  local jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-}"
+  if [[ -z "${jobs}" ]]; then
+    if jobs="$(nproc 2>/dev/null)" && [[ -n "${jobs}" ]]; then
+      :
+    elif [[ -n "${NUMBER_OF_PROCESSORS:-}" ]]; then
+      jobs="${NUMBER_OF_PROCESSORS}"
+    elif jobs="$(sysctl -n hw.ncpu 2>/dev/null)" && [[ -n "${jobs}" ]]; then
+      :
+    else
+      jobs=4
+    fi
+  fi
+
   cmake_lib() {
     local name="$1"
     shift
@@ -192,18 +208,6 @@ build_platform() {
       # Emscripten 7 no longer exposes malloc/std::abort through the headers
       # fmt and spdlog include.
       simd+=("-DCMAKE_CXX_FLAGS=-include stdlib.h -include cstdlib")
-    fi
-    local jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-}"
-    if [[ -z "${jobs}" ]]; then
-      if jobs="$(nproc 2>/dev/null)" && [[ -n "${jobs}" ]]; then
-        :
-      elif [[ -n "${NUMBER_OF_PROCESSORS:-}" ]]; then
-        jobs="${NUMBER_OF_PROCESSORS}"
-      elif jobs="$(sysctl -n hw.ncpu 2>/dev/null)" && [[ -n "${jobs}" ]]; then
-        :
-      else
-        jobs=4
-      fi
     fi
     echo "===== ${id} ${name} (${jobs} jobs) ====="
     local -a cmd=(
@@ -220,21 +224,22 @@ build_platform() {
     fi
     cmd+=("$@")
     "${cmd[@]}"
-    cmake --build "${b}/${name}" -j "${jobs}"
+    local -a only_target=()
+    if [[ "${name}" == libyuv ]]; then
+      only_target=(--target yuv)
+    fi
+    cmake --build "${b}/${name}" -j "${jobs}" "${only_target[@]}"
   }
 
   want() { [[ -z "${only}" || "${only}" == "$1" ]]; }
 
-  local -a openssl_opts=(-DWITH_APPS=OFF)
-  if [[ "${id}" == windows-* ]]; then
-    # The vendored OpenSSL CMake turns /MD into /MT unless this is set.
-    openssl_opts+=(-DMSVC_DYNAMIC_RUNTIME=ON)
-  fi
   if want openssl; then
-    cmake_lib openssl "${openssl_opts[@]}"
+    build_openssl "${id}" "${jobs}"
   fi
   if want libyuv; then
-    cmake_lib libyuv -DUNIT_TEST=OFF
+    # Tools and the shared library pull in a host libjpeg when one is installed.
+    # The static library is the only thing that ships.
+    cmake_lib libyuv -DUNIT_TEST=OFF -DLIBYUV_DISABLE_JPEG=ON
   fi
   if want spdlog; then
     cmake_lib spdlog \
@@ -312,6 +317,129 @@ use_mingw_assembler() {
   fi
   export MNN_ASSEMBLER="${found}"
   echo "MNN_ASSEMBLER=${MNN_ASSEMBLER} (${target})"
+}
+
+# Official Configure. Assembly stays on except for Web, which has no perlasm
+# target. Windows x86 and x64 need NASM on PATH; MinGW as cannot assemble
+# these .asm files. HMAC() is deprecated in 3.x and still linked, so this does
+# not pass no-deprecated.
+build_openssl() {
+  local id="$1"
+  local jobs="$2"
+  local src="${ROOT}/libs/openssl"
+  local b="${ROOT}/build/${id}/openssl"
+  rm -rf "${b}"
+  mkdir -p "${b}"
+
+  local target=""
+  local -a opts=(no-shared no-apps no-tests no-docs)
+  local -a cflags=()
+  case "${id}" in
+    macos-arm64)
+      target=darwin64-arm64-cc
+      cflags+=(-mmacosx-version-min=11.0 -fPIC)
+      ;;
+    macos-x86_64)
+      target=darwin64-x86_64-cc
+      cflags+=(-mmacosx-version-min=11.0 -fPIC)
+      ;;
+    ios-arm64)
+      target=ios64-xcrun
+      cflags+=(-miphoneos-version-min=13.0)
+      ;;
+    ios-simulator-arm64)
+      target=iossimulator-arm64-xcrun
+      cflags+=(-mios-simulator-version-min=13.0)
+      ;;
+    ios-simulator-x86_64)
+      target=iossimulator-x86_64-xcrun
+      cflags+=(-mios-simulator-version-min=13.0)
+      ;;
+    android-arm64-v8a)
+      target=android-arm64
+      # 16 KB pages are required for 64-bit libraries on Android 15+.
+      cflags+=(-D__ANDROID_API__=24 -Wl,-z,max-page-size=16384)
+      ;;
+    android-armeabi-v7a)
+      target=android-arm
+      cflags+=(-D__ANDROID_API__=24)
+      ;;
+    linux-x86_64)
+      target=linux-x86_64
+      cflags+=(-fPIC)
+      ;;
+    windows-x64) target=VC-WIN64A ;;
+    windows-x86) target=VC-WIN32 ;;
+    wasm)
+      target=linux-generic32
+      opts+=(no-asm no-threads no-afalgeng no-dso no-module)
+      ;;
+    *)
+      echo "No OpenSSL target for ${id}" >&2
+      exit 2
+      ;;
+  esac
+
+  local prefix="${b}/install"
+  local configure="${src}/Configure"
+  if command -v cygpath >/dev/null 2>&1; then
+    prefix="$(cygpath -m "${prefix}")"
+    configure="$(cygpath -m "${configure}")"
+  fi
+
+  echo "===== ${id} openssl (${target}) ====="
+  (
+    cd "${b}"
+    if [[ "${id}" == android-* ]]; then
+      export ANDROID_NDK_ROOT="${NDK}"
+      local prebuilt="${NDK}/toolchains/llvm/prebuilt"
+      local host
+      host="$(basename "$(echo "${prebuilt}"/*)")"
+      export PATH="${prebuilt}/${host}/bin:${PATH}"
+    fi
+    if [[ "${id}" == wasm ]]; then
+      export CC=emcc CXX=em++ AR=emar RANLIB=emranlib
+    fi
+    if [[ "${id}" == windows-* ]]; then
+      if ! command -v nasm >/dev/null 2>&1; then
+        echo "Windows OpenSSL needs NASM on PATH. MinGW as cannot assemble it." >&2
+        exit 1
+      fi
+      perl "${configure}" "${target}" "${opts[@]}" \
+        --prefix="${prefix}" --libdir=lib
+      nmake
+      nmake install_dev
+    else
+      perl "${configure}" "${target}" "${opts[@]}" \
+        --prefix="${prefix}" --libdir=lib ${cflags+"${cflags[@]}"}
+      make -j "${jobs}"
+      make install_dev
+    fi
+  )
+  require_openssl_asm "${id}" "${b}/install"
+}
+
+require_openssl_asm() {
+  local id="$1"
+  local prefix="$2"
+  if [[ "${id}" == wasm ]]; then
+    echo "wasm OpenSSL is built without perlasm"
+    return
+  fi
+  local lib="${prefix}/lib/libcrypto.a"
+  if [[ "${id}" == windows-* ]]; then
+    lib="${prefix}/lib/libcrypto.lib"
+    if ! dumpbin /symbols "${lib}" | tr -d '\000' | findstr "aesni_"; then
+      echo "OpenSSL ${id} is missing AES-NI symbols in ${lib}" >&2
+      exit 1
+    fi
+    return
+  fi
+  if ! nm -g "${lib}" 2>/dev/null | grep -E 'aesni_|aes_v8_|bsaes_' >/dev/null; then
+    echo "OpenSSL ${id} is missing AES assembly symbols in ${lib}" >&2
+    exit 1
+  fi
+  echo "OpenSSL ${id} assembly symbols present"
 }
 
 for id in "$@"; do

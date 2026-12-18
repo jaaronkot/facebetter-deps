@@ -20,7 +20,7 @@ dist/                 # 本地打出来的包，不入库
 - 编译产物放 GitHub Release。git 里不放 `.a`、`.lib`、`.so`、`.dylib`、`.dll`、framework 二进制。
 - 一个平台一个 Release 包。包内是 `include/`、`lib/`、`lib/cmake/facebetter-deps.cmake`。
 - 拷贝上游时丢掉 test、docs、examples、fuzz。留源码、头文件、上游 CMakeLists 和 LICENSE。
-- 我们改的构建选项写在 `cmake/`，不要散落进上游目录。OpenSSL 这套 CMake 移植本身就是构建入口，整棵留在 `libs/openssl`。
+- 我们改的构建选项写在 `scripts/build.sh`，不要散落进上游目录。OpenSSL 用上游 `Configure` 编，源码整棵留在 `libs/openssl`。除 Web 外不要加 `no-asm`。不要加 `no-deprecated`，fb 还在调用 `HMAC()`。
 - 预编译进包的是 mnn、openssl、libyuv、spdlog。glm、nlohmann_json、cpp-httplib、stb、ghc 只带头文件。googletest、glfw、glad、imgui、libzip 不进运行时包。
 
 ## 构建
@@ -30,3 +30,5 @@ dist/                 # 本地打出来的包，不入库
 编译缓存放 `build/<平台>/`。不要把缓存放在 `build/` 根上。
 
 `windows-x64` 的 MNN 要编进 `.S` GEMM。构建前把 `MNN_ASSEMBLER` 指到 mingw-w64 的 `as.exe`（目标三元组含 `mingw`）。CI 用 Chocolatey 的 `mingw` 包。不要用 Git 自带的 `usr/bin/as.exe`，那个产物 MSVC 链不进去。`windows-x86` 上游只走 C++ kernel。
+
+Windows 的 OpenSSL 汇编用 NASM，不用上面的 MinGW `as.exe`。CI 安装 `nasm` 和 Strawberry Perl，构建时把它们放在 `PATH` 前面。
