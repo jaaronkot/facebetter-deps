@@ -185,8 +185,11 @@ jobs:
           set -euo pipefail
           export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
           # MNN windows-x64 assembles *.S with mingw-w64 as.exe. Without it the
-          # GEMM kernels stay on the slower C++ path.
-          choco install mingw -y --no-progress
+          # GEMM kernels stay on the slower C++ path. Pin the package: its
+          # install directory has moved before. 16.2.0 extracts as.exe to
+          # ProgramData\mingw64\mingw64\bin, which build.sh does not search.
+          choco install mingw --version=16.2.0 -y --no-progress
+          test -f /c/ProgramData/mingw64/mingw64/bin/as.exe
 
       - name: Setup MSVC x64
         if: matrix.kind == 'windows'
@@ -200,8 +203,17 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="/c/ProgramData/chocolatey/bin:${PATH}"
+          # 64-bit as.exe. build.sh also accepts mingw32's as.exe, which cannot
+          # assemble these kernels.
+          export MNN_ASSEMBLER=/c/ProgramData/mingw64/mingw64/bin/as.exe
           ./scripts/build.sh windows-x64
           ./scripts/pack.sh windows-x64
+          # The C++ fallback still links when the .S objects were dropped.
+          # dumpbin writes UTF-16 when stdout is a pipe; drop the NULs so
+          # findstr can see the symbol. findstr exits 1 when it is absent.
+          dumpbin /symbols dist/windows-x64/lib/MNN.lib \
+            | tr -d '\000' \
+            | findstr _AVX_MNNGemmFloatUnitMainFMA
 
       - name: Setup MSVC x86
         if: matrix.kind == 'windows'
