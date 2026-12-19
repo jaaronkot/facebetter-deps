@@ -247,9 +247,7 @@ CPURuntime::CPURuntime(const Backend::Info& info) {
 }
 
 CPURuntime:: ~ CPURuntime() {
-#ifdef MNN_USE_THREAD_POOL
-    ThreadPool::release(mThreadPool);
-#endif
+    // Do nothing
 }
 float CPURuntime::onGetMemoryInMB() {
     auto staticMemoryInMB = mStaticAllocator->totalSize() / 1024.0f / 1024.0f;

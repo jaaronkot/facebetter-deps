@@ -35,7 +35,6 @@ public:
     void releaseWorkIndex(int index);
 
     static int init(int numberThread, unsigned long cpuMask, ThreadPool*& threadPool);
-    static void release(ThreadPool*& threadPool);
     static void destroy();
 
 private:

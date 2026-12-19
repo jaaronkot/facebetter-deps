@@ -1,0 +1,65 @@
+diff --git a/libs/mnn/source/backend/cpu/CPUBackend.cpp b/libs/mnn/source/backend/cpu/CPUBackend.cpp
+index 2da48922..9e3f1246 100644
+--- a/libs/mnn/source/backend/cpu/CPUBackend.cpp
++++ b/libs/mnn/source/backend/cpu/CPUBackend.cpp
+@@ -247,7 +247,9 @@ CPURuntime::CPURuntime(const Backend::Info& info) {
+ }
+ 
+ CPURuntime:: ~ CPURuntime() {
+-    // Do nothing
++#ifdef MNN_USE_THREAD_POOL
++    ThreadPool::release(mThreadPool);
++#endif
+ }
+ float CPURuntime::onGetMemoryInMB() {
+     auto staticMemoryInMB = mStaticAllocator->totalSize() / 1024.0f / 1024.0f;
+diff --git a/libs/mnn/source/backend/cpu/ThreadPool.cpp b/libs/mnn/source/backend/cpu/ThreadPool.cpp
+index 67c94bc0..2aa28627 100644
+--- a/libs/mnn/source/backend/cpu/ThreadPool.cpp
++++ b/libs/mnn/source/backend/cpu/ThreadPool.cpp
+@@ -76,21 +76,25 @@ static inline void MNNThreadPoolRelax(uint32_t& spin) {
+ }
+ 
+ int ThreadPool::init(int numberThread, unsigned long cpuMask, ThreadPool*& threadPool) {
++    (void)cpuMask;
+     if (1 >= numberThread) {
+         numberThread = 1;
+     }
+-    std::lock_guard<std::mutex> _l(gInitMutex);
+-
+-    if (gInstances.find(cpuMask) == gInstances.end()){
+-        gInstances[cpuMask] = new ThreadPool(numberThread);
+-    }
+-    threadPool = gInstances[cpuMask];
+-    if (gInstances[cpuMask]->numberThread() < numberThread){
+-        return gInstances[cpuMask]->numberThread();
++    // One pool per CPU runtime. A process-wide pool only has two task slots
++    // and one set of workers, so concurrent models serialize on those workers.
++    if (threadPool != nullptr && threadPool->numberThread() >= numberThread) {
++        return numberThread;
+     }
++    delete threadPool;
++    threadPool = new ThreadPool(numberThread);
+     return numberThread;
+ }
+ 
++void ThreadPool::release(ThreadPool*& threadPool) {
++    delete threadPool;
++    threadPool = nullptr;
++}
++
+ void ThreadPool::destroy() {
+     std::lock_guard<std::mutex> _l(gInitMutex);
+     for (auto i= gInstances.begin(); i != gInstances.end(); i++){
+diff --git a/libs/mnn/source/backend/cpu/ThreadPool.hpp b/libs/mnn/source/backend/cpu/ThreadPool.hpp
+index e5768721..1c7127ec 100644
+--- a/libs/mnn/source/backend/cpu/ThreadPool.hpp
++++ b/libs/mnn/source/backend/cpu/ThreadPool.hpp
+@@ -35,6 +35,7 @@ public:
+     void releaseWorkIndex(int index);
+ 
+     static int init(int numberThread, unsigned long cpuMask, ThreadPool*& threadPool);
++    static void release(ThreadPool*& threadPool);
+     static void destroy();
+ 
+ private:

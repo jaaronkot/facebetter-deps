@@ -21,6 +21,7 @@ dist/                 # 本地打出来的包，不入库
 - 一个平台一个 Release 包。包内是 `include/`、`lib/`、`lib/cmake/facebetter-deps.cmake`。
 - 拷贝上游时丢掉 test、docs、examples、fuzz。留源码、头文件、上游 CMakeLists 和 LICENSE。
 - 我们改的构建选项写在 `scripts/build.sh`，不要散落进上游目录。OpenSSL 用上游 `Configure` 编，源码整棵留在 `libs/openssl`。除 Web 外不要加 `no-asm`。不要加 `no-deprecated`，fb 还在调用 `HMAC()`。
+- MNN 的源码改动只放在 `patches/mnn/`。`scripts/build.sh` 给每个平台编 MNN 之前打上这些补丁，编完再撤掉，`libs/mnn` 保持上游快照。升级后补丁对不上时构建会失败，需要按新源码重做补丁。
 - 预编译进包的是 mnn、openssl、libyuv、spdlog。glm、nlohmann_json、cpp-httplib、stb、ghc 只带头文件。googletest、glfw、glad、imgui、libzip 不进运行时包。
 
 ## 构建

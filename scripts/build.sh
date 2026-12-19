@@ -15,6 +15,9 @@
 # fb's models 1.4-3x slower on an Apple M5, so SME2 stays off and the pool on.
 # windows-x64 MNN also needs mingw-w64 as.exe. MSVC drops the .S GEMM kernels
 # unless MNN_ASSEMBLER points at that assembler, and the C++ fallback is slower.
+# MNN source edits live in patches/mnn. Every platform applies them before the
+# MNN build and restores libs/mnn afterwards, so an upstream drop-in does not
+# silently lose the per-session thread pool.
 # Android passes MNN_BUILD_FOR_ANDROID_COMMAND so the OpenCV object library configures.
 # OpenSSL is the official 3.5 Configure build with assembly left on. Web has no
 # perlasm target, so that one build passes no-asm. Do not pass no-deprecated:
@@ -256,7 +259,50 @@ build_platform() {
     if [[ "${id}" == windows-x64 ]]; then
       use_mingw_assembler
     fi
+    apply_mnn_patches
+    trap restore_mnn_sources EXIT
     cmake_lib mnn "${mnn_opts[@]}"
+    restore_mnn_sources
+    trap - EXIT
+  fi
+}
+
+# Upstream MNN keeps one process-wide pool with two task slots, so concurrent
+# models serialize. The patch gives each CPU runtime its own pool. It is
+# applied on every platform, including wasm where the thread pool is compiled
+# out, so the same sources are built everywhere.
+apply_mnn_patches() {
+  local patch="${ROOT}/patches/mnn/0001-per-session-thread-pool.patch"
+  if [[ ! -f "${patch}" ]]; then
+    echo "MNN patch missing: ${patch}" >&2
+    exit 1
+  fi
+  if ! git -C "${ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "Applying the MNN patch needs a git checkout of facebetter-deps." >&2
+    exit 1
+  fi
+  if git -C "${ROOT}" apply --check --whitespace=nowarn "${patch}" >/dev/null 2>&1; then
+    git -C "${ROOT}" apply --whitespace=nowarn "${patch}"
+    echo "Applied ${patch}"
+    return 0
+  fi
+  if git -C "${ROOT}" apply --reverse --check --whitespace=nowarn "${patch}" >/dev/null 2>&1; then
+    echo "MNN patch already applied"
+    return 0
+  fi
+  echo "MNN patch does not apply. Refresh patches/mnn against the new libs/mnn." >&2
+  git -C "${ROOT}" apply --check --whitespace=nowarn "${patch}" >&2 || true
+  exit 1
+}
+
+restore_mnn_sources() {
+  local patch="${ROOT}/patches/mnn/0001-per-session-thread-pool.patch"
+  if [[ ! -f "${patch}" ]]; then
+    return 0
+  fi
+  if git -C "${ROOT}" apply --reverse --check --whitespace=nowarn "${patch}" >/dev/null 2>&1; then
+    git -C "${ROOT}" apply --reverse --whitespace=nowarn "${patch}"
+    echo "Restored libs/mnn"
   fi
 }
 

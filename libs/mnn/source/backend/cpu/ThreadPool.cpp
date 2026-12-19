@@ -76,23 +76,19 @@ static inline void MNNThreadPoolRelax(uint32_t& spin) {
 }
 
 int ThreadPool::init(int numberThread, unsigned long cpuMask, ThreadPool*& threadPool) {
-    (void)cpuMask;
     if (1 >= numberThread) {
         numberThread = 1;
     }
-    // One pool per CPU runtime. A process-wide pool only has two task slots
-    // and one set of workers, so concurrent models serialize on those workers.
-    if (threadPool != nullptr && threadPool->numberThread() >= numberThread) {
-        return numberThread;
-    }
-    delete threadPool;
-    threadPool = new ThreadPool(numberThread);
-    return numberThread;
-}
+    std::lock_guard<std::mutex> _l(gInitMutex);
 
-void ThreadPool::release(ThreadPool*& threadPool) {
-    delete threadPool;
-    threadPool = nullptr;
+    if (gInstances.find(cpuMask) == gInstances.end()){
+        gInstances[cpuMask] = new ThreadPool(numberThread);
+    }
+    threadPool = gInstances[cpuMask];
+    if (gInstances[cpuMask]->numberThread() < numberThread){
+        return gInstances[cpuMask]->numberThread();
+    }
+    return numberThread;
 }
 
 void ThreadPool::destroy() {
